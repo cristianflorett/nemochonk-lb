@@ -1,46 +1,47 @@
 # nemochonk-lb
 
-Balanceador HTTP para varios backends de LLM compatibles con OpenAI. Mantiene cada
-conversación en el backend que ya tiene su prefijo en la caché KV, reparte las
-conversaciones nuevas entre los backends más libres y hace failover pasivo si una
-instancia se cae.
+HTTP load balancer for multiple OpenAI-compatible LLM backends. It keeps each
+conversation on the backend that already holds its prefix in the KV cache,
+spreads new conversations across the least busy backends, and passively fails
+over when an instance goes down.
 
-Pensado para montajes con varias instancias o varias GPU (llama.cpp, QEngine, vLLM,
-LM Studio, etc.) detrás de un único endpoint OpenAI. Si no conoces el problema:
-con round-robin normal, el segundo mensaje de una conversación cae en otra
-instancia, esa instancia no tiene el prompt en caché y vuelve a procesar todo el
-contexto. Con dos o más backends, eso se nota especialmente en agentes de código
-con system prompts largos y muchas llamadas seguidas.
+Built for setups with several instances or GPUs (llama.cpp, QEngine, vLLM,
+LM Studio, etc.) behind a single OpenAI endpoint. If you have not run into the
+problem yet: with plain round-robin, the second message of a conversation lands
+on a different instance, that instance does not have the prompt cached, and it
+re-processes the whole context. With two or more backends this hurts most with
+coding agents that send long system prompts in rapid back-to-back calls.
 
-## Qué hace
+## What it does
 
-- **Afinidad de prefijo:** hashea la cadena de prefijos de cada petición JSON
-  (`tools` + `system` y luego cada mensaje, con JSON canónico y SHA-256) y manda
-  la petición al backend que posee el sufijo más largo de esa cadena.
-- **Prefijo compartido:** si dos conversaciones solo comparten el system prompt,
-  ese prefijo no las pega al mismo backend; se reparten y la afinidad empieza en
-  el primer mensaje que las diferencia.
-- **Reparto de conversaciones nuevas:** por least-in-flight (peticiones activas),
-  con desempate round-robin.
-- **Failover pasivo:** si un backend falla la conexión, se marca caído 15 segundos,
-  se olvida su afinidad y se reintenta la petición en otro backend sano.
-- **Streaming y cancelación:** las respuestas pasan sin bufferizar; si el cliente
-  corta, se corta la petición al backend.
-- **Transparente:** reenvía cualquier método, ruta, cabeceras de extremo a extremo
-  y cuerpo. No valida el esquema OpenAI; el balanceo por prefijo solo interpreta
-  cuerpos JSON que tengan `messages`.
+- **Prefix affinity:** hashes the prefix chain of every JSON request
+  (`tools` + `system`, then each message, using canonical JSON and SHA-256) and
+  routes the request to the backend that owns the longest suffix of that chain.
+- **Shared prefixes:** if two conversations only share the system prompt, that
+  prefix does not pin them to the same backend. They spread out and affinity
+  starts at the first message that differs.
+- **New conversations:** least-in-flight (active requests), with round-robin
+  tie-breaking.
+- **Passive failover:** if a backend connection fails, it is marked down for
+  15 seconds, its prefix ownership is forgotten, and the request is retried on
+  another healthy backend.
+- **Streaming and cancellation:** responses stream through without buffering;
+  if the client disconnects, the upstream request is cancelled.
+- **Transparent:** forwards any method, path, end-to-end headers and body. It
+  does not validate the OpenAI schema; prefix routing only interprets JSON
+  bodies that contain `messages`.
 
 ```
                     +--> backend A  http://127.0.0.1:8000  (KV cache A)
-cliente --> :8002 --+
+client --> :8002 --+
                     +--> backend B  http://127.0.0.1:8001  (KV cache B)
 ```
 
-## Arranque rápido
+## Quickstart
 
-Guía paso a paso para montarlo con tus backends: **[QUICKSTART.md](QUICKSTART.md)**.
+Step-by-step guide to wire it up to your backends: **[QUICKSTART.md](QUICKSTART.md)**.
 
-Resumen con Node (sin dependencias, Node 18+):
+Node summary (zero dependencies, Node 18+):
 
 ```sh
 git clone https://github.com/cristianflorett/nemochonk-lb.git
@@ -48,7 +49,7 @@ cd nemochonk-lb
 BACKENDS=http://127.0.0.1:8000,http://127.0.0.1:8001 PORT=8002 node server.js
 ```
 
-O con el binario Rust:
+Or the Rust binary:
 
 ```sh
 cd rust
@@ -56,32 +57,32 @@ cargo build --release
 BACKENDS=http://127.0.0.1:8000,http://127.0.0.1:8001 PORT=8002 ./target/release/nemo-lb
 ```
 
-El cliente apunta a `http://<host>:8002/v1` con el mismo modelo que sirvan los
-backends. Ver [QUICKSTART.md](QUICKSTART.md) para curl, clientes OpenAI-compatibles
-y systemd.
+Point your client at `http://<host>:8002/v1` using the same model id that every
+backend serves. See [QUICKSTART.md](QUICKSTART.md) for curl examples,
+OpenAI-compatible clients and systemd.
 
-## Configuración
+## Configuration
 
-Todo se configura por variables de entorno; no hay archivo de configuración.
+Everything is configured through environment variables; there is no config file.
 
-| Variable | Default | Descripción |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `HOST` | `0.0.0.0` | Interfaz donde escucha el balanceador. |
-| `PORT` | `8002` | Puerto donde escucha el balanceador. |
-| `BACKENDS` | `http://127.0.0.1:8000,http://127.0.0.1:8001` | Lista separada por comas de URLs base `http://` o `https://`. Se usa esquema, host y puerto; una ruta en la URL del backend se ignora. |
+| `HOST` | `0.0.0.0` | Interface the balancer listens on. |
+| `PORT` | `8002` | Port the balancer listens on. |
+| `BACKENDS` | `http://127.0.0.1:8000,http://127.0.0.1:8001` | Comma-separated list of `http://` or `https://` base URLs. Only scheme, host and port are used; a path in a backend URL is ignored. |
 
-## Implementaciones
+## Implementations
 
 | | Node | Rust |
 | --- | --- | --- |
-| Entrada | `server.js` | `rust/` (binario `nemo-lb`) |
-| Dependencias | Ninguna (solo Node 18+) | Crates de `rust/Cargo.toml` |
-| Backends HTTPS | Sí (TLS de Node) | Sí (rustls, raíces WebPKI) |
-| Estado de rutas | Memoria del proceso | Memoria del proceso |
+| Entry point | `server.js` | `rust/` (binary `nemo-lb`) |
+| Dependencies | None (Node 18+ only) | Crates in `rust/Cargo.toml` |
+| HTTPS backends | Yes (Node TLS) | Yes (rustls, WebPKI roots) |
+| Route state | Process memory | Process memory |
 | Tests | 7 | 15 |
 
-Ambas implementaciones tienen el mismo comportamiento de reparto. Node es la forma
-más rápida de probar; Rust da un binario único y menos memoria residente.
+Both implementations have the same routing behavior. Node is the fastest way to
+try it; Rust gives you a single binary with a smaller resident footprint.
 
 ## Tests
 
@@ -90,25 +91,24 @@ node --test test/*.test.js   # Node
 cd rust && cargo test        # Rust
 ```
 
-Los tests levantan backends HTTP locales y cubren reparto, afinidad de prefijo,
-prefijo compartido, failover, 502, streaming y cancelación.
+The tests spin up local HTTP backends and cover distribution, prefix affinity,
+shared prefixes, failover, 502, streaming and cancellation.
 
-## Notas de producción
+## Production notes
 
-- El balanceador **no tiene autenticación**: si lo expones en red, protégelo con
-  firewall, VPN o un reverse proxy con auth. No lo publiques directo a Internet.
-- Todos los backends deben servir el mismo `model` (el balanceador no reescribe
-  el campo `model`; cualquier nombre/id que use el cliente tiene que existir en
-  cada backend).
-- Si los backends están en otras máquinas, pon sus IPs en `BACKENDS` y abre el
-  puerto del balanceador (`HOST=0.0.0.0` por defecto).
-- Un backend caído se evita durante 15 s tras un error de conexión; al volver se
-  recupera solo. No hay health checks activos ni endpoint de métricas.
-- El estado de afinidad vive en memoria: tras reiniciar el balanceador se pierde,
-  pero las conversaciones vuelven a calentar la caché de su backend en la
-  siguiente petición.
+- The balancer has **no authentication**: if you expose it on a network, protect
+  it with a firewall, VPN or an authenticating reverse proxy. Do not expose it
+  directly to the Internet.
+- Every backend must serve the same `model` (the balancer does not rewrite the
+  `model` field; any client model id must exist on every backend).
+- If backends run on other machines, put their IPs in `BACKENDS` and open the
+  balancer port (`HOST=0.0.0.0` by default).
+- A failed backend is avoided for 15 s after a connection error and recovers on
+  its own. There are no active health checks and no metrics endpoint.
+- Affinity state lives in memory: after a balancer restart it is lost, but
+  conversations re-warm their backend cache on the next request.
 
-Ejemplo de unidad systemd:
+Example systemd unit:
 
 ```ini
 [Unit]
@@ -126,14 +126,15 @@ RestartSec=2
 WantedBy=multi-user.target
 ```
 
-## Límites
+## Limits
 
-- HTTP/1.1 solamente; sin HTTP/2 ni túnel de WebSocket.
-- Los cuerpos de petición se bufferizan en memoria (sin límite impuesto); las
-  respuestas se reenvían en streaming.
-- No reutiliza conexiones hacia los backends: una conexión por petición.
-- Los errores de conexión sí se reintentan en otro backend; una respuesta HTTP
-  4xx/5xx del backend se devuelve tal cual, sin reintento.
-- Un fallo deja el backend penalizado 15 segundos (valor fijo, no configurable).
-- Rust usa las raíces WebPKI de rustls; no admite CA privada sin recompilar.
-- Sin rate limiting, sin TLS de entrada y sin balanceo ponderado/EWMA.
+- HTTP/1.1 only; no HTTP/2 and no WebSocket upgrade tunneling.
+- Request bodies are buffered in memory (no limit enforced); responses are
+  streamed.
+- No connection reuse toward backends: one connection per request.
+- Connection errors are retried on another backend; HTTP 4xx/5xx responses from
+  a backend are returned as-is, without retry.
+- A failure penalizes the backend for 15 seconds (fixed, not configurable).
+- Rust uses rustls WebPKI roots; private CAs are not supported without
+  rebuilding.
+- No rate limiting, no ingress TLS, no weighted/EWMA balancing.

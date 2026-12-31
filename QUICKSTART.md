@@ -1,47 +1,47 @@
 # Quickstart (club-3090)
 
-Objetivo: poner dos (o más) servidores de LLM compatibles con OpenAI detrás de un
-solo endpoint `http://<tu-host>:8002/v1` y que cada conversación se quede en el
-backend que tiene su caché de prompt caliente.
+Goal: put two (or more) OpenAI-compatible LLM servers behind a single endpoint
+`http://<your-host>:8002/v1`, so each conversation stays on the backend that
+already has its prompt cache warm.
 
-Si solo tienes un backend, el balanceador funciona igual, pero no reparte nada;
-la gracia aparece con dos o más instancias (por ejemplo, una por GPU o una por
-máquina del rig).
+With a single backend the balancer still works, it just has nothing to spread;
+the benefit shows up with two or more instances (for example, one per GPU or
+one per machine on the rig).
 
-## 0. Requisitos
+## 0. Requirements
 
-- Uno o más backends OpenAI-compatibles ya funcionando: `llama-server` de
-  llama.cpp, QEngine, vLLM, LM Studio, etc. Aquí usaremos dos en los puertos
-  `8000` y `8001` de la misma máquina.
-- Una de estas dos opciones:
-  - **Node 18+** (lo más rápido: cero dependencias).
-  - **Rust** (`cargo` y `rustc` recientes) para compilar el binario `nemo-lb`.
+- One or more OpenAI-compatible backends already running: `llama-server` from
+  llama.cpp, QEngine, vLLM, LM Studio, etc. Here we use two on ports `8000`
+  and `8001` on the same machine.
+- Either of these:
+  - **Node 18+** (quickest start: zero dependencies).
+  - **Rust** (`cargo` and a recent `rustc`) to build the `nemo-lb` binary.
 
-Comprueba que los backends responden directamente antes de meter el balanceador:
+Check that the backends answer directly before putting the balancer in front:
 
 ```sh
 curl -s http://127.0.0.1:8000/v1/models
 curl -s http://127.0.0.1:8001/v1/models
 ```
 
-Ejemplo con llama.cpp (dos instancias, misma máquina, un modelo en cada una):
+Example with llama.cpp (two instances on one machine):
 
 ```sh
-llama-server -m /models/tu-modelo.gguf --host 0.0.0.0 --port 8000
-llama-server -m /models/tu-modelo.gguf --host 0.0.0.0 --port 8001
+llama-server -m /models/your-model.gguf --host 0.0.0.0 --port 8000
+llama-server -m /models/your-model.gguf --host 0.0.0.0 --port 8001
 ```
 
-Con QEngine/vLLM usa su puerto OpenAI correspondiente; lo único que importa es
-que `GET /v1/models` y `POST /v1/chat/completions` respondan.
+With QEngine/vLLM use their OpenAI port; all that matters is that
+`GET /v1/models` and `POST /v1/chat/completions` respond.
 
-## 1. Clona y arranca el balanceador
+## 1. Clone and start the balancer
 
 ```sh
 git clone https://github.com/cristianflorett/nemochonk-lb.git
 cd nemochonk-lb
 ```
 
-### Opción A: Node (recomendada para empezar)
+### Option A: Node (recommended to get started)
 
 Linux / macOS:
 
@@ -57,14 +57,14 @@ $env:PORT = "8002"
 node .\server.js
 ```
 
-Deberías ver:
+You should see:
 
 ```text
 NemoChonk load balancer listening on http://0.0.0.0:8002
 Backends: http://127.0.0.1:8000, http://127.0.0.1:8001
 ```
 
-### Opción B: Rust
+### Option B: Rust
 
 Linux / macOS:
 
@@ -85,105 +85,105 @@ $env:PORT = "8002"
 .\target\release\nemo-lb.exe
 ```
 
-Si quieres instalarlo como comando: `cargo install --path rust` y luego ejecuta
-`nemo-lb` con las mismas variables.
+To install it as a command: `cargo install --path rust`, then run `nemo-lb`
+with the same environment variables.
 
-## 2. Comprueba que responde
+## 2. Check that it answers
 
-Lista los modelos (te devuelve lo que conteste el backend):
+List the models (returns whatever the backend reports):
 
 ```sh
 curl -s http://127.0.0.1:8002/v1/models
 ```
 
-Pide una respuesta de prueba. Copia el `id` del modelo que aparece en el paso
-anterior y ponlo en `"model"` (debe existir en todos los backends):
+Send a test completion. Copy the model `id` from the previous step into
+`"model"` (it must exist on every backend):
 
 ```sh
 curl -s http://127.0.0.1:8002/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
-    "model": "TU-MODELO",
-    "messages": [{"role": "user", "content": "Responde solo: OK"}],
+    "model": "YOUR-MODEL",
+    "messages": [{"role": "user", "content": "Reply with only: OK"}],
     "max_tokens": 8
   }'
 ```
 
-Prueba también con streaming; debería ir saliendo token a token:
+Also test streaming; chunks should arrive token by token:
 
 ```sh
 curl -N -s http://127.0.0.1:8002/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
-    "model": "TU-MODELO",
-    "messages": [{"role": "user", "content": "Cuenta del 1 al 20"}],
+    "model": "YOUR-MODEL",
+    "messages": [{"role": "user", "content": "Count from 1 to 20"}],
     "stream": true
   }'
 ```
 
-Si recibes `502` con `No backend available`, los backends no son alcanzables o
-están los dos penalizados: comprueba los `curl` directos del paso 0 y la
-variable `BACKENDS`.
+If you get `502` with `No backend available`, the backends are unreachable or
+both are in their penalty window: check the direct `curl` calls from step 0 and
+the `BACKENDS` variable.
 
-## 3. Apunta tus clientes al balanceador
+## 3. Point your clients at the balancer
 
-El cliente debe hablar con el puerto `8002` en lugar de con un backend:
+Clients should talk to port `8002` instead of a backend:
 
 - Base URL: `http://127.0.0.1:8002/v1`
-- API key: cualquiera (el balanceador no la comprueba; si el backend pide una,
-  pasa la que quieras que use, porque las cabeceras se reenvían).
-- Modelo: el `id` que sirvan tus backends.
+- API key: anything (the balancer does not check it; if your backend expects a
+  key, pass the one you want it to use, because headers are forwarded).
+- Model: the `id` served by your backends.
 
-Variables para clientes basados en OpenAI:
+Environment variables for OpenAI-based clients:
 
 ```sh
 export OPENAI_BASE_URL=http://127.0.0.1:8002/v1
 export OPENAI_API_KEY=none
 ```
 
-En clientes con formulario (OpenCode, Cline, Aider, Chatbox, etc.): proveedor
-tipo "OpenAI compatible", base URL `http://<tu-host>:8002/v1`, API key dummy y
-el id del modelo.
+In form-based clients (OpenCode, Cline, Aider, Chatbox, etc.): choose an
+"OpenAI compatible" provider, base URL `http://<your-host>:8002/v1`, dummy API
+key, and the model id.
 
-> Algunos clientes añaden `/v1` por su cuenta. Si ves `404` en las rutas, prueba
-> a quitar o poner el `/v1` en la base URL del cliente; el balanceador reenvía
-> la ruta tal cual le llega.
+> Some clients append `/v1` themselves. If you see `404` on routes, try adding
+> or removing `/v1` in the client's base URL; the balancer forwards the path
+> exactly as received.
 
-## 4. Backends en varias máquinas / GPUs
+## 4. Backends on multiple machines / GPUs
 
-`BACKENDS` acepta URLs `http://` o `https://` de cualquier host:
+`BACKENDS` accepts `http://` or `https://` URLs on any host:
 
 ```sh
 BACKENDS=http://192.168.1.20:8000,http://192.168.1.21:8000 PORT=8002 node server.js
 ```
 
-El balanceador escucha en `0.0.0.0:8002` por defecto, así que puedes apuntar a
-él desde cualquier máquina de la red local (`http://<ip-del-host>:8002/v1`).
-Abre el puerto `8002` en el firewall del host. No lo expongas a Internet sin un
-reverse proxy con autenticación: el balanceador no tiene auth propia.
+The balancer listens on `0.0.0.0:8002` by default, so any machine on the LAN can
+reach it at `http://<host-ip>:8002/v1`. Open port `8002` in the host firewall.
+Do not expose it to the Internet without an authenticating reverse proxy: the
+balancer has no auth of its own.
 
-## 5. Ver que la afinidad funciona
+## 5. Verify affinity is working
 
-Deja abiertos los logs de los dos backends (o mira el campo de caché de
-llama.cpp/QEngine en las respuestas). Prueba lo siguiente:
+Keep the logs of both backends open (or watch the cache counters from
+llama.cpp/QEngine in responses). Try this:
 
-1. Lanza una conversación nueva (mensaje de usuario distinto). El primer
-   mensaje cae en A o B.
-2. Envía el siguiente mensaje de esa misma conversación (añadiendo el turno
-   anterior a `messages`). Debe caer **en el mismo backend** y verás
-   `cache_n`/tokens de prompt cacheados altos en el backend de llama.cpp.
-3. Lanza otra conversación nueva con otro tema: aunque comparta el mismo
-   system prompt, se reparte entre backends.
-4. Apaga uno de los backends y sigue hablando: la petición que le tocaba se
-   reintenta en el otro. Si los dos están caídos, responde `502` con
+1. Start a new conversation (a different user message). The first message lands
+   on A or B.
+2. Send the next message of that same conversation (append the previous turn to
+   `messages`). It must land **on the same backend**, and llama.cpp will show
+   high `cache_n` / cached prompt tokens on that backend.
+3. Start another new conversation on a different topic: even if it shares the
+   same system prompt, it spreads to a backend.
+4. Stop one backend and keep chatting: the request that was routed to it is
+   retried on the other one. If both are down, the balance responds `502` with
    `x-should-retry: false`.
 
-No sale nada de afinidad si mandas peticiones que no son JSON con `messages`
-(por ejemplo, `GET /v1/models`): esas se reparten como conversaciones nuevas.
+Nothing is sticky for requests that are not JSON with `messages` (for example,
+`GET /v1/models`): those are balanced as new conversations.
 
-## 6. Dejarlo como servicio (Linux, systemd)
+## 6. Run it as a service (Linux, systemd)
 
-Con el binario Rust ya compilado:
+With the Rust binary already built:
 
 ```sh
 sudo install -Dm755 rust/target/release/nemo-lb /usr/local/bin/nemo-lb
@@ -207,26 +207,25 @@ sudo systemctl enable --now nemochonk-lb
 journalctl -u nemochonk-lb -f
 ```
 
-Con Node, cambia `ExecStart` por `/usr/bin/node /opt/nemochonk-lb/server.js`
-(clonando el repo en `/opt/nemochonk-lb`). Ajusta `BACKENDS` a tus puertos/IPs.
+With Node, change `ExecStart` to `/usr/bin/node /opt/nemochonk-lb/server.js`
+(clone the repo to `/opt/nemochonk-lb`). Adjust `BACKENDS` to your ports/IPs.
 
-## Problemas típicos
+## Common issues
 
-| Síntoma | Causa y solución |
+| Symptom | Cause and fix |
 | --- | --- |
-| `502 No backend available` | Ningún backend responde o todos están en penalización de 15 s. Prueba `curl` directo a cada backend y revisa `BACKENDS`. |
-| Una conversación salta de backend | Revisa que mandas la conversación completa en `messages` en cada turno. Si cambias `tools`/`system` o reordenas el historial, el prefijo cambia y es normal que no haga sticky. |
-| `model not found` | El `model` del cliente no existe en el backend elegido. Usa el mismo id en todos o define alias en cada backend. |
-| Solo responde un backend | Puede que el otro esté marcado caído 15 s o que no sea alcanzable. Mira su `curl` directo y el log del balanceador/backend. |
-| El cliente da `404` | Base URL mal formada (`/v1` duplicado o ausente). Prueba `http://host:8002/v1` y, si falla, `http://host:8002`. |
-| Quiero HTTPS en el cliente | Pon Nginx/Caddy delante del balanceador o mete un backend HTTPS; el balanceador habla HTTP/1.1 en la entrada. |
+| `502 No backend available` | No backend is reachable or all are in the 15 s penalty window. `curl` each backend directly and check `BACKENDS`. |
+| A conversation hops between backends | Make sure you send the full conversation in `messages` on every turn. If you change `tools`/`system` or reorder history, the prefix changes and it is normal to lose stickiness. |
+| `model not found` | The client `model` does not exist on the chosen backend. Use the same id on all backends or define aliases on each backend. |
+| Only one backend gets traffic | The other may be marked down for 15 s or unreachable. Check its direct `curl` and the backend log. |
+| Client gets `404` | Malformed base URL (duplicated or missing `/v1`). Try `http://host:8002/v1`, then `http://host:8002`. |
+| Need HTTPS on the client side | Put Nginx/Caddy in front of the balancer; ingress is HTTP/1.1. |
 
-## Límites que conviene saber
+## Limits worth knowing
 
-- HTTP/1.1, sin HTTP/2 ni WebSocket; los cuerpos de petición se bufferizan en
-  memoria (no hay límite configurado) y las respuestas van en streaming.
-- Sin health checks activos ni métricas: el failover es pasivo (error de
-  conexión -> 15 s fuera).
-- Las respuestas 4xx/5xx del backend se devuelven tal cual; no se reintentan.
-- Estado solo en memoria: al reiniciar se pierde la afinidad (se vuelve a
-  calentar con las siguientes peticiones).
+- HTTP/1.1, no HTTP/2 or WebSocket; request bodies are buffered in memory (no
+  limit configured) and responses are streamed.
+- No active health checks or metrics: failover is passive (connection error ->
+  out for 15 s).
+- Backend 4xx/5xx responses are returned as-is; not retried.
+- In-memory state only: a restart loses affinity (the next requests re-warm it).
