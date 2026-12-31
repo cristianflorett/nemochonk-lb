@@ -85,8 +85,8 @@ $env:PORT = "8002"
 .\target\release\nemo-lb.exe
 ```
 
-To install it as a command: `cargo install --path rust`, then run `nemo-lb`
-with the same environment variables.
+To install it as a command from inside `rust/`: `cargo install --path .`, then
+run `nemo-lb` with the same environment variables.
 
 ## 2. Check that it answers
 

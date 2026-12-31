@@ -1,5 +1,7 @@
 # nemochonk-lb
 
+### Keep the KV cache warm. Spread the GPUs.
+
 HTTP load balancer for multiple OpenAI-compatible LLM backends. It keeps each
 conversation on the backend that already holds its prefix in the KV cache,
 spreads new conversations across the least busy backends, and passively fails
